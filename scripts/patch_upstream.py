@@ -391,15 +391,45 @@ def main() -> None:
         "ScreenLiveView final _s4",
     )
 
-    # 11. ThreadsView.swift: threadList (NOT @ViewBuilder -> MUST return final expression)
+    # 11. ThreadsView.swift: split threadList into opaque properties & two small toolbars
     threads = alma / "Threads/ThreadsView.swift"
+    narrow_menu = """                    Menu {
+                        Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                        Menu {
+                            MacSwitcherItems { addingMac = true }
+                        } label: {
+                            Label(app.switcherTitle ?? String(localized: "Devices"), systemImage: "desktopcomputer")
+                        }
+                        if app.hasScreen() {
+                            Button {
+                                Haptics.selection()
+                                desktop = ScreenLiveModel(app: app)
+                            } label: {
+                                Label("Control Computer", systemImage: "display")
+                            }
+                            .disabled(!app.status.isOnline)
+                        }
+                        Button {
+                            if Self.folds { DuoHomeController.current?.toggleSidebar() } else { withAnimation(Motion.snappy) { columns = .detailOnly } }
+                        } label: {
+                            Label("Hide Sidebar", systemImage: "sidebar.left")
+                        }
+                    } label: {
+                        Image(systemName: "gearshape").desktopUpdateDot()
+                    }
+                    .accessibilityLabel("Settings")"""
+    narrow_menu_prop = "\n".join(line[12:] for line in narrow_menu.splitlines())
     replace_once(
         threads,
         """    private var threadList: some View {
         almaListBody""",
-        """    private var threadList: some View {
+        f"""    private var narrowBarSettingsMenu: some View {{
+{narrow_menu_prop}
+    }}
+
+    private var threadListPart1: some View {{
         let _s1 = almaListBody""",
-        "ThreadsView _s1",
+        "ThreadsView narrowBarSettingsMenu + threadListPart1",
     )
     replace_once(
         threads,
@@ -408,53 +438,97 @@ def main() -> None:
         .onChange(of: app.requestedThreadId)""",
         """            openRequestedThread()
         }
-        let _s2 = _s1
+        return _s1
         .onChange(of: app.requestedThreadId)""",
-        "ThreadsView _s2",
+        "ThreadsView threadListPart1 return _s1",
     )
     replace_once(
         threads,
-        """        .toolbar {
-            // With no chat open""",
-        """        let _s3 = _s2
+        """        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // With no chat open""",
-        "ThreadsView _s3",
+        """        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var threadListPart2: some View {
+        let _t1 = threadListPart1
+        .toolbar {
+            // With no chat open""",
+        "ThreadsView threadListPart2 start + _t1",
+    )
+    replace_once(
+        threads,
+        narrow_menu,
+        "                    narrowBarSettingsMenu",
+        "ThreadsView extract narrowBarSettingsMenu",
+    )
+    replace_once(
+        threads,
+        """                if herdrShown, #available(iOS 26.0, *) {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+            }
+            if sidebarLike, !headerInPage {""",
+        """                if herdrShown, #available(iOS 26.0, *) {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+            }
+        }
+        let _t2 = _t1
+        .toolbar {
+            if sidebarLike, !headerInPage {""",
+        "ThreadsView split toolbar into _t2",
     )
     replace_once(
         threads,
         """        .toolbar(headerInPage ? .hidden : .automatic, for: .navigationBar)""",
-        """        let _s4 = _s3
+        """        let _t3 = _t2
         .toolbar(headerInPage ? .hidden : .automatic, for: .navigationBar)""",
-        "ThreadsView _s4",
+        "ThreadsView _t3",
     )
     replace_once(
         threads,
         """        .onAppear(perform: devPick)""",
-        """        let _s5 = _s4
+        """        return _t3
         .onAppear(perform: devPick)""",
-        "ThreadsView _s5",
+        "ThreadsView threadListPart2 return _t3",
     )
     replace_once(
         threads,
-        """        .topBand {""",
-        """        let _s6 = _s5
+        """        .background(RailProbe(rail: $rail))
         .topBand {""",
-        "ThreadsView _s6",
+        """        .background(RailProbe(rail: $rail))
+    }
+
+    private var threadListPart3: some View {
+        threadListPart2
+        .topBand {""",
+        "ThreadsView threadListPart3 start",
     )
     replace_once(
         threads,
-        """        .sheet(item: Binding(get: { app.pendingShare }""",
-        """        let _s7 = _s6
-        .sheet(item: Binding(get: { app.pendingShare }""",
-        "ThreadsView _s7",
+        """        .sheet(item: Binding(get: { app.pendingShare }, set: { if $0 == nil { app.pendingShare = nil } })) { p in""",
+        """    }
+
+    private var threadList: some View {
+        let shareBinding = Binding(get: { app.pendingShare }, set: { if $0 == nil { app.pendingShare = nil } })
+        let botsErrBinding = Binding(get: { botsError != nil }, set: { if !$0 { botsError = nil } })
+        let _s7 = threadListPart3
+        .sheet(item: shareBinding) { p in""",
+        "ThreadsView threadList start + shareBinding",
+    )
+    replace_once(
+        threads,
+        """        .alert(botsError ?? "", isPresented: Binding(get: { botsError != nil }, set: { if !$0 { botsError = nil } })) {""",
+        """        .alert(botsError ?? "", isPresented: botsErrBinding) {""",
+        "ThreadsView botsErrBinding",
     )
     replace_once(
         threads,
         """        .sheet(item: $newRoom) { r in""",
         """        return _s7
         .sheet(item: $newRoom) { r in""",
-        "ThreadsView final _s7",
+        "ThreadsView final return _s7",
     )
 
     # 12. ModelPickerView.swift: avoid bare @MainActor method refs triggering Swift 6.2 IRGen crash
