@@ -13,6 +13,9 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
       - name: Select latest Xcode 26.x
         run: |
           ls -d /Applications/Xcode*.app
@@ -52,61 +55,7 @@ jobs:
             spm-${{ runner.os }}-
 
       - name: Prepare unsigned self-signable project.yml, entitlements & Xcode 26.3 Swift compat
-        run: |
-          python3 - << 'PY'
-          from pathlib import Path
-          import re
-
-          yml_path = Path("alma-src/ios-native/project.yml")
-          txt = yml_path.read_text(encoding="utf-8")
-
-          # 1. Remove App Store-only iOS 27 SDK preBuildScripts gate
-          pat_pre = r"    preBuildScripts:\n.*?(?=    info:)"
-          new_txt, n1 = re.subn(pat_pre, "", txt, flags=re.S)
-          assert n1 == 1, f"Expected 1 preBuildScripts block, matched {n1}"
-
-          # 2. Remove widget & share extension dependencies for single-AppID self-signing
-          new_txt, n2 = re.subn(r"      - target: AlmaWidgets\n", "", new_txt)
-          new_txt, n3 = re.subn(r"      - target: AlmaShare\n", "", new_txt)
-          assert n2 == 1 and n3 == 1, f"Extension dep removal mismatch: {n2}, {n3}"
-
-          # 3. Clear DEVELOPMENT_TEAM so unsigned build doesn't require Apple team
-          new_txt = new_txt.replace("DEVELOPMENT_TEAM: LY7MVTUDZG", 'DEVELOPMENT_TEAM: ""')
-
-          yml_path.write_text(new_txt, encoding="utf-8")
-          print("Patched ios-native/project.yml OK")
-
-          # 4. Empty entitlements for clean SideStore single-AppID self-signing
-          ent_path = Path("alma-src/ios-native/Alma/Alma.entitlements")
-          ent_path.write_text(
-              '<?xml version="1.0" encoding="UTF-8"?>\n'
-              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-              '<plist version="1.0">\n'
-              '<dict/>\n'
-              '</plist>\n',
-              encoding="utf-8",
-          )
-          print("Cleared entitlements OK")
-
-          # 5. Disambiguate CGFloat vs Double inside .opacity(...) for Swift 6.2 (Xcode 26.3)
-          patches = [
-              (
-                  Path("alma-src/ios-native/Alma/Design/BandCollapse.swift"),
-                  ".opacity(1 - c / collapse.room)",
-                  ".opacity(Double(1 - c / collapse.room))",
-              ),
-              (
-                  Path("alma-src/ios-native/Alma/Threads/ThreadsView.swift"),
-                  ".opacity(1 - p * 0.12)",
-                  ".opacity(Double(1 - p * 0.12))",
-              ),
-          ]
-          for p, old, new in patches:
-              s = p.read_text(encoding="utf-8")
-              assert old in s, f"Pattern not found in {p}: {old}"
-              p.write_text(s.replace(old, new, 1), encoding="utf-8")
-              print(f"Patched {p} OK")
-          PY
+        run: python3 scripts/patch_upstream.py alma-src
 
       - name: Generate Xcode project
         working-directory: alma-src/ios-native
@@ -122,9 +71,9 @@ jobs:
 
           SOLVER_FLAGS=""
           if grep -q "solver-expression-time-threshold=" <<< "$HELP"; then
-            SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-expression-time-threshold=180"
+            SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-expression-time-threshold=60"
           elif grep -q "solver-expression-time-threshold" <<< "$HELP"; then
-            SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-expression-time-threshold -Xfrontend 180"
+            SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-expression-time-threshold -Xfrontend 60"
           fi
           if grep -q "solver-memory-threshold=" <<< "$HELP"; then
             SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-memory-threshold=1073741824"

@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""Patch upstream yetone/alma ios-native for Xcode 26.3 / Swift 6.2 & SideStore."""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+
+def replace_once(path: Path, old: str, new: str, label: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    count = text.count(old)
+    assert count == 1, f"[{label}] Expected 1 match in {path}, found {count}:\n{old}"
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print(f"OK: {label} ({path.name})")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        raise SystemExit(f"Usage: {sys.argv[0]} <alma-src-dir>")
+    src = Path(sys.argv[1])
+    ios = src / "ios-native"
+    alma = ios / "Alma"
+
+    # 1. project.yml: strip App Store iOS 27 SDK gate, extensions & DEVELOPMENT_TEAM
+    yml_path = ios / "project.yml"
+    txt = yml_path.read_text(encoding="utf-8")
+    new_txt, n1 = re.subn(r"    preBuildScripts:\n.*?(?=    info:)", "", txt, flags=re.S)
+    assert n1 == 1, f"Expected 1 preBuildScripts block, matched {n1}"
+    new_txt, n2 = re.subn(r"      - target: AlmaWidgets\n", "", new_txt)
+    new_txt, n3 = re.subn(r"      - target: AlmaShare\n", "", new_txt)
+    assert n2 == 1 and n3 == 1, f"Extension dep removal mismatch: {n2}, {n3}"
+    new_txt = new_txt.replace("DEVELOPMENT_TEAM: LY7MVTUDZG", 'DEVELOPMENT_TEAM: ""')
+    yml_path.write_text(new_txt, encoding="utf-8")
+    print("OK: project.yml")
+
+    # 2. Empty entitlements for single-AppID SideStore self-signing
+    ent_path = alma / "Alma.entitlements"
+    ent_path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0">\n'
+        '<dict/>\n'
+        '</plist>\n',
+        encoding="utf-8",
+    )
+    print("OK: Alma.entitlements")
+
+    # 3. Disambiguate CGFloat vs Double inside .opacity(...) for Swift 6.2
+    replace_once(
+        alma / "Design/BandCollapse.swift",
+        ".opacity(1 - c / collapse.room)",
+        ".opacity(Double(1 - c / collapse.room))",
+        "BandCollapse opacity",
+    )
+    replace_once(
+        alma / "Threads/ThreadsView.swift",
+        ".opacity(1 - p * 0.12)",
+        ".opacity(Double(1 - p * 0.12))",
+        "ThreadsView opacity",
+    )
+
+    # 4. BotAvatarLive.swift: explicit CGFloat locals for Bezier math
+    replace_once(
+        alma / "Personal/BotAvatarLive.swift",
+        """            case .quadCurve(let to, let c):
+                for i in 1...24 {
+                    let t = CGFloat(i) / 24, u = 1 - t
+                    pts.append(CGPoint(x: u * u * cur.x + 2 * u * t * c.x + t * t * to.x,
+                                       y: u * u * cur.y + 2 * u * t * c.y + t * t * to.y))
+                }
+                cur = to
+            case .curve(let to, let c1, let c2):
+                for i in 1...24 {
+                    let t = CGFloat(i) / 24, u = 1 - t
+                    let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+                    pts.append(CGPoint(x: a * cur.x + b * c1.x + c * c2.x + d * to.x,
+                                       y: a * cur.y + b * c1.y + c * c2.y + d * to.y))
+                }""",
+        """            case .quadCurve(let to, let c):
+                for i in 1...24 {
+                    let t: CGFloat = CGFloat(i) / 24
+                    let u: CGFloat = 1 - t
+                    let uu: CGFloat = u * u
+                    let ut2: CGFloat = 2 * u * t
+                    let tt: CGFloat = t * t
+                    let px: CGFloat = uu * cur.x + ut2 * c.x + tt * to.x
+                    let py: CGFloat = uu * cur.y + ut2 * c.y + tt * to.y
+                    pts.append(CGPoint(x: px, y: py))
+                }
+                cur = to
+            case .curve(let to, let c1, let c2):
+                for i in 1...24 {
+                    let t: CGFloat = CGFloat(i) / 24
+                    let u: CGFloat = 1 - t
+                    let a: CGFloat = u * u * u
+                    let b: CGFloat = 3 * u * u * t
+                    let c: CGFloat = 3 * u * t * t
+                    let d: CGFloat = t * t * t
+                    let px: CGFloat = a * cur.x + b * c1.x + c * c2.x + d * to.x
+                    let py: CGFloat = a * cur.y + b * c1.y + c * c2.y + d * to.y
+                    pts.append(CGPoint(x: px, y: py))
+                }""",
+        "BotAvatarLive.flatten",
+    )
+
+    # 5. AgentsHomeView.swift: pageHeader (NOT @ViewBuilder -> use return)
+    replace_once(
+        alma / "Agents/AgentsHomeView.swift",
+        """    private func pageHeader(_ snapshot: HerdrSnapshot, _ agents: AgentFleet?) -> some View {
+        HStack(spacing: 8) {
+            if !inTabs {
+                PageHeaderBack()
+            } else if let onBack {
+                Button {
+                    Haptics.selection()
+                    onBack()
+                } label: {
+                    Image(systemName: "chevron.left").pageHeaderCircle()
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("Back")
+            }
+            // Back, the gaps and More and New Tab's capsule on the right.
+            RouteTitleMenu(title: asSide ? deviceTitle : title(snapshot), menuShown: asSide || menuShown(snapshot), mark: asSide ? nil : "HerdrMark",
+                           subtitle: linkNote(agents, snapshot),
+                           maxWidth: headerWidth > 0 ? max(100, headerWidth - (inTabs && onBack == nil ? 0 : 44 + 4) - 8 - 8 - (asSide && !inTabs ? 0 : (inTabs ? 3 : 2) * 44 + 4)) : nil) {""",
+        """    private func pageHeader(_ snapshot: HerdrSnapshot, _ agents: AgentFleet?) -> some View {
+        let backW: CGFloat = (inTabs && onBack == nil) ? 0 : (44 + 4)
+        let rightBtns: CGFloat = inTabs ? 3 : 2
+        let rightW: CGFloat = (asSide && !inTabs) ? 0 : (rightBtns * 44 + 4)
+        let titleMaxWidth: CGFloat? = headerWidth > 0 ? max(100, headerWidth - backW - 8 - 8 - rightW) : nil
+        return HStack(spacing: 8) {
+            if !inTabs {
+                PageHeaderBack()
+            } else if let onBack {
+                Button {
+                    Haptics.selection()
+                    onBack()
+                } label: {
+                    Image(systemName: "chevron.left").pageHeaderCircle()
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("Back")
+            }
+            // Back, the gaps and More and New Tab's capsule on the right.
+            RouteTitleMenu(title: asSide ? deviceTitle : title(snapshot), menuShown: asSide || menuShown(snapshot), mark: asSide ? nil : "HerdrMark",
+                           subtitle: linkNote(agents, snapshot),
+                           maxWidth: titleMaxWidth) {""",
+        "AgentsHomeView.pageHeader",
+    )
+
+    # 6. AgentScreen.swift: body (implicit @ViewBuilder -> NO return)
+    agent_screen = alma / "Agents/AgentScreen.swift"
+    replace_once(
+        agent_screen,
+        """        GeometryReader { geo in
+            screen.onChange(of: geo.size, initial: true) { _, size in viewport = size }
+        }""",
+        """        let _s1 = GeometryReader { geo in
+            screen.onChange(of: geo.size, initial: true) { _, size in viewport = size }
+        }""",
+        "AgentScreen _s1",
+    )
+    replace_once(
+        agent_screen,
+        """        // back floats over the corner.
+        .safeAreaInset(edge: .bottom, spacing: 0) {""",
+        """        // back floats over the corner.
+        let _s2 = _s1
+        .safeAreaInset(edge: .bottom, spacing: 0) {""",
+        "AgentScreen _s2",
+    )
+    replace_once(
+        agent_screen,
+        """        .background(RailMidProbe(mid: $railMid, keyboardUp: keyboardUp))""",
+        """        let _s3 = _s2
+        .background(RailMidProbe(mid: $railMid, keyboardUp: keyboardUp))""",
+        "AgentScreen _s3",
+    )
+    replace_once(
+        agent_screen,
+        """        .task(id: pane.id) { await feed.run(agents, paneID: pane.id) }""",
+        """        _s3
+        .task(id: pane.id) { await feed.run(agents, paneID: pane.id) }""",
+        "AgentScreen final _s3",
+    )
+
+    # 7. AgentsHomeView.swift: fullPage (@ViewBuilder -> NO return)
+    agents_home = alma / "Agents/AgentsHomeView.swift"
+    replace_once(
+        agents_home,
+        """        scrollingList(agents: agents, snapshot: snapshot, urgent: urgent, later: later, hits: hits)""",
+        """        let _s1 = scrollingList(agents: agents, snapshot: snapshot, urgent: urgent, later: later, hits: hits)""",
+        "AgentsHomeView _s1",
+    )
+    replace_once(
+        agents_home,
+        """        .modifier(AgentsStandaloneChrome(""",
+        """        let _s2 = _s1
+        .modifier(AgentsStandaloneChrome(""",
+        "AgentsHomeView _s2",
+    )
+    replace_once(
+        agents_home,
+        """            sideSwitch: { sideSwitch(agents) }
+        ))
+        .toolbar {""",
+        """            sideSwitch: { sideSwitch(agents) }
+        ))
+        let _s3 = _s2
+        .toolbar {""",
+        "AgentsHomeView _s3",
+    )
+    replace_once(
+        agents_home,
+        """        .simulatorLauncher(pickerShown: $simulatorsShown, device: $simulator)""",
+        """        let _s4 = _s3
+        .simulatorLauncher(pickerShown: $simulatorsShown, device: $simulator)""",
+        "AgentsHomeView _s4",
+    )
+    replace_once(
+        agents_home,
+        """        #endif
+        .sheet(isPresented: $creatingWorkspace) {""",
+        """        #endif
+        let _s5 = _s4
+        .sheet(isPresented: $creatingWorkspace) {""",
+        "AgentsHomeView _s5",
+    )
+    replace_once(
+        agents_home,
+        """        .overlay {
+            if let hits, hits.isEmpty, !snapshot.workspaces.isEmpty {""",
+        """        let _s6 = _s5
+        .overlay {
+            if let hits, hits.isEmpty, !snapshot.workspaces.isEmpty {""",
+        "AgentsHomeView _s6",
+    )
+    replace_once(
+        agents_home,
+        """        .modifier(TabDialogs(""",
+        """        _s6
+        .modifier(TabDialogs(""",
+        "AgentsHomeView final _s6",
+    )
+
+    # 8. BoardsView.swift: body (implicit @ViewBuilder -> NO return)
+    boards = alma / "Boards/BoardsView.swift"
+    replace_once(
+        boards,
+        """        let board = store.board
+        Group {
+            if wide {""",
+        """        let board = store.board
+        let _s1 = Group {
+            if wide {""",
+        "BoardsView _s1",
+    )
+    replace_once(
+        boards,
+        """        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("More", systemImage: "ellipsis") {""",
+        """        .navigationBarTitleDisplayMode(.inline)
+        let _s2 = _s1
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("More", systemImage: "ellipsis") {""",
+        "BoardsView _s2",
+    )
+    replace_once(
+        boards,
+        """        .sheet(isPresented: $adding) {""",
+        """        let _s3 = _s2
+        .sheet(isPresented: $adding) {""",
+        "BoardsView _s3",
+    )
+    replace_once(
+        boards,
+        """        .confirmationDialog("Move to",""",
+        """        _s3
+        .confirmationDialog("Move to",""",
+        "BoardsView final _s3",
+    )
+
+    # 9. ScreenFullView.swift: body (implicit @ViewBuilder -> NO return)
+    screen_full = alma / "Artifacts/ScreenFullView.swift"
+    replace_once(
+        screen_full,
+        """    var body: some View {
+        ZStack {""",
+        """    var body: some View {
+        let _s1 = ZStack {""",
+        "ScreenFullView _s1",
+    )
+    replace_once(
+        screen_full,
+        """        .overlay(alignment: .top) {
+            VStack(spacing: 0) {""",
+        """        let _s2 = _s1
+        .overlay(alignment: .top) {
+            VStack(spacing: 0) {""",
+        "ScreenFullView _s2",
+    )
+    replace_once(
+        screen_full,
+        """        .overlay {
+            // The phone's keyboard up, the row over it has the same""",
+        """        let _s3 = _s2
+        .overlay {
+            // The phone's keyboard up, the row over it has the same""",
+        "ScreenFullView _s3",
+    )
+    replace_once(
+        screen_full,
+        """        .onChange(of: game == .controller && live.bound, initial: true)""",
+        """        let _s4 = _s3
+        .onChange(of: game == .controller && live.bound, initial: true)""",
+        "ScreenFullView _s4",
+    )
+    replace_once(
+        screen_full,
+        """        .overlay(alignment: .bottom) {
+            VStack(spacing: 0) {""",
+        """        let _s5 = _s4
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 0) {""",
+        "ScreenFullView _s5",
+    )
+    replace_once(
+        screen_full,
+        """        .statusBarHidden(landscape || flat)""",
+        """        _s5
+        .statusBarHidden(landscape || flat)""",
+        "ScreenFullView final _s5",
+    )
+
+    # 10. ScreenLiveView.swift: body & GeometryReader (both @ViewBuilder -> NO return)
+    screen_live = alma / "Artifacts/ScreenLiveView.swift"
+    replace_once(
+        screen_live,
+        """            GeometryReader { room in""",
+        """            let _geo = GeometryReader { room in""",
+        "ScreenLiveView _geo",
+    )
+    replace_once(
+        screen_live,
+        """            }
+            .transaction { if $0.animation != Self.morph { $0.animation = nil } }""",
+        """            }
+            _geo
+            .transaction { if $0.animation != Self.morph { $0.animation = nil } }""",
+        "ScreenLiveView final _geo",
+    )
+    replace_once(
+        screen_live,
+        """                stageCanvas(fit: fit, viewport: viewport)""",
+        """                let _s1 = stageCanvas(fit: fit, viewport: viewport)""",
+        "ScreenLiveView _s1",
+    )
+    replace_once(
+        screen_live,
+        """                .frame(width: g.room.width, height: g.room.height)""",
+        """                let _s2 = _s1
+                .frame(width: g.room.width, height: g.room.height)""",
+        "ScreenLiveView _s2",
+    )
+    replace_once(
+        screen_live,
+        """                .overlay(alignment: .topLeading) {
+                    stageTouchOverlay""",
+        """                let _s3 = _s2
+                .overlay(alignment: .topLeading) {
+                    stageTouchOverlay""",
+        "ScreenLiveView _s3",
+    )
+    replace_once(
+        screen_live,
+        """                .onChange(of: modeSig, initial: true)""",
+        """                let _s4 = _s3
+                .onChange(of: modeSig, initial: true)""",
+        "ScreenLiveView _s4",
+    )
+    replace_once(
+        screen_live,
+        """                .onChange(of: live.keyboardShown)""",
+        """                _s4
+                .onChange(of: live.keyboardShown)""",
+        "ScreenLiveView final _s4",
+    )
+
+    # 11. ThreadsView.swift: threadList (NOT @ViewBuilder -> MUST return final expression)
+    threads = alma / "Threads/ThreadsView.swift"
+    replace_once(
+        threads,
+        """    private var threadList: some View {
+        almaListBody""",
+        """    private var threadList: some View {
+        let _s1 = almaListBody""",
+        "ThreadsView _s1",
+    )
+    replace_once(
+        threads,
+        """            openRequestedThread()
+        }
+        .onChange(of: app.requestedThreadId)""",
+        """            openRequestedThread()
+        }
+        let _s2 = _s1
+        .onChange(of: app.requestedThreadId)""",
+        "ThreadsView _s2",
+    )
+    replace_once(
+        threads,
+        """        .toolbar {
+            // With no chat open""",
+        """        let _s3 = _s2
+        .toolbar {
+            // With no chat open""",
+        "ThreadsView _s3",
+    )
+    replace_once(
+        threads,
+        """        .toolbar(headerInPage ? .hidden : .automatic, for: .navigationBar)""",
+        """        let _s4 = _s3
+        .toolbar(headerInPage ? .hidden : .automatic, for: .navigationBar)""",
+        "ThreadsView _s4",
+    )
+    replace_once(
+        threads,
+        """        .onAppear(perform: devPick)""",
+        """        let _s5 = _s4
+        .onAppear(perform: devPick)""",
+        "ThreadsView _s5",
+    )
+    replace_once(
+        threads,
+        """        .topBand {""",
+        """        let _s6 = _s5
+        .topBand {""",
+        "ThreadsView _s6",
+    )
+    replace_once(
+        threads,
+        """        .sheet(item: Binding(get: { app.pendingShare }""",
+        """        let _s7 = _s6
+        .sheet(item: Binding(get: { app.pendingShare }""",
+        "ThreadsView _s7",
+    )
+    replace_once(
+        threads,
+        """        .sheet(item: $newRoom) { r in""",
+        """        return _s7
+        .sheet(item: $newRoom) { r in""",
+        "ThreadsView final _s7",
+    )
+
+    print("All patches applied successfully.")
+
+
+if __name__ == "__main__":
+    main()
