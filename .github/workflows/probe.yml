@@ -1,7 +1,9 @@
 name: Probe Runners
 on: workflow_dispatch
 jobs:
-  linux:
-    runs-on: ubuntu-latest
+  intel:
+    runs-on: macos-15-intel
     steps:
-      - run: echo "LINUX_OK $(date -u)"
+      - run: |
+          uname -m
+          ls -d /Applications/Xcode*.app
