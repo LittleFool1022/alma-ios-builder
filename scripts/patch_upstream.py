@@ -457,6 +457,23 @@ def main() -> None:
         "ThreadsView final _s7",
     )
 
+    # 12. ModelPickerView.swift: avoid bare @MainActor method refs triggering Swift 6.2 IRGen crash
+    model_picker = alma / "Chat/ModelPickerView.swift"
+    replace_once(
+        model_picker,
+        """                    EffortPage(model: s.name, levels: Self.levels(s), selection: effort, onSelect: setEffort,
+                               fast: s.fast ? Binding(get: { fastOn }, set: setFast) : nil, done: { dismiss() })""",
+        """                    EffortPage(model: s.name, levels: Self.levels(s), selection: effort, onSelect: { setEffort($0) },
+                               fast: s.fast ? Binding(get: { fastOn }, set: { setFast($0) }) : nil, done: { dismiss() })""",
+        "ModelPickerView EffortPage closures",
+    )
+    replace_once(
+        model_picker,
+        "        Toggle(isOn: Binding(get: { fastOn }, set: setFast)) {",
+        "        Toggle(isOn: Binding(get: { fastOn }, set: { setFast($0) })) {",
+        "ModelPickerView fastRow closure",
+    )
+
     print("All patches applied successfully.")
 
 
