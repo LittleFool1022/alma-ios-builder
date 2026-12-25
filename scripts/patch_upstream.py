@@ -205,12 +205,120 @@ def main() -> None:
         agents_home,
         """            sideSwitch: { sideSwitch(agents) }
         ))
-        .toolbar {""",
+        .toolbar {
+            if !embeddedInPhoneHost || showToolbar {
+                if editMode.isEditing {
+                    ToolbarItem(placement: embeddedInPhoneHost && headerInPage ? .bottomBar : .confirmationAction) {
+                        Button("Done") { withAnimation(Motion.snappy) { editMode = .inactive } }
+                    }
+                } else if asSide, !inTabs {
+                    // Where the chats' list has its Settings and new chat.
+                    ToolbarItem(placement: .bottomBar) {
+                        HStack(spacing: 4) {
+                            if let sideSettings { SidebarSettingsButton(settings: sideSettings.run) }
+                            Menu { MenuRows(items: moreItems(snapshot, agents)) } label: {
+                                Image(systemName: "ellipsis")
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("More")
+                            .accessibilityIdentifier("herdrMore")
+                        }
+                        .font(.system(size: 17, weight: .medium))
+                    }
+                    if #available(iOS 26.0, *) {
+                        ToolbarSpacer(.flexible, placement: .bottomBar)
+                    } else {
+                        ToolbarItem(placement: .bottomBar) { Spacer() }
+                    }
+                    ToolbarItem(placement: .bottomBar) {
+                        newTabButton(snapshot, glyph: "square.and.pencil", system: true)
+                            .task { await fleet?.loadAgents() }
+                    }
+                } else {
+                    if inTabs, let sideSettings {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { sideSettings() } label: { Image(systemName: "gearshape").desktopUpdateDot() }
+                                .accessibilityLabel("Settings")
+                                .accessibilityIdentifier("threadsSettings")
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // The indexes and the rarer action live here, out of the
+                        // way of the conversations.
+                        moreButton(snapshot, agents)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        newTabButton(snapshot)
+                            .task { await fleet?.loadAgents() }
+                    }
+                }
+            }
+        }""",
         """            sideSwitch: { sideSwitch(agents) }
         ))
-        let _s3 = _s2
-        .toolbar {""",
-        "AgentsHomeView _s3",
+        let _tbShow = !embeddedInPhoneHost || showToolbar
+        let _tbEdit = _tbShow && editMode.isEditing
+        let _tbSide = _tbShow && !editMode.isEditing && asSide && !inTabs
+        let _tbDefault = _tbShow && !editMode.isEditing && !(asSide && !inTabs)
+        let _s3a = _s2
+        .toolbar {
+            if _tbEdit {
+                ToolbarItem(placement: embeddedInPhoneHost && headerInPage ? .bottomBar : .confirmationAction) {
+                    Button("Done") { withAnimation(Motion.snappy) { editMode = .inactive } }
+                }
+            }
+        }
+        let _s3b = _s3a
+        .toolbar {
+            if _tbSide {
+                // Where the chats' list has its Settings and new chat.
+                ToolbarItem(placement: .bottomBar) {
+                    HStack(spacing: 4) {
+                        if let sideSettings { SidebarSettingsButton(settings: sideSettings.run) }
+                        Menu { MenuRows(items: moreItems(snapshot, agents)) } label: {
+                            Image(systemName: "ellipsis")
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("More")
+                        .accessibilityIdentifier("herdrMore")
+                    }
+                    .font(.system(size: 17, weight: .medium))
+                }
+                if #available(iOS 26.0, *) {
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                } else {
+                    ToolbarItem(placement: .bottomBar) { Spacer() }
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    newTabButton(snapshot, glyph: "square.and.pencil", system: true)
+                        .task { await fleet?.loadAgents() }
+                }
+            }
+        }
+        let _s3 = _s3b
+        .toolbar {
+            if _tbDefault {
+                if inTabs, let sideSettings {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { sideSettings() } label: { Image(systemName: "gearshape").desktopUpdateDot() }
+                            .accessibilityLabel("Settings")
+                            .accessibilityIdentifier("threadsSettings")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // The indexes and the rarer action live here, out of the
+                    // way of the conversations.
+                    moreButton(snapshot, agents)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    newTabButton(snapshot)
+                        .task { await fleet?.loadAgents() }
+                }
+            }
+        }""",
+        "AgentsHomeView split _s3 toolbars",
     )
     replace_once(
         agents_home,
@@ -240,9 +348,16 @@ def main() -> None:
     replace_once(
         agents_home,
         """        .modifier(TabDialogs(""",
-        """        _s6
+        """        let _s7 = _s6
         .modifier(TabDialogs(""",
-        "AgentsHomeView final _s6",
+        "AgentsHomeView _s7",
+    )
+    replace_once(
+        agents_home,
+        """        .confirmationDialog("Later", isPresented: Binding { snoozing != nil } set: { if !$0 { snoozing = nil } }, presenting: snoozing) { tab in""",
+        """        _s7
+        .confirmationDialog("Later", isPresented: Binding { snoozing != nil } set: { if !$0 { snoozing = nil } }, presenting: snoozing) { tab in""",
+        "AgentsHomeView final _s7",
     )
 
     # 8. BoardsView.swift: body (implicit @ViewBuilder -> NO return)
@@ -451,10 +566,14 @@ def main() -> None:
     }
 
     private var threadListPart2: some View {
-        let _t1 = threadListPart1
+        let _tb1 = narrowBar && !toolsBeside
+        let _tb2 = !_tb1 && rail && !narrowBar
+        let _tb3 = !_tb1 && !_tb2 && split && !narrowBar
+        let _tb4 = !_tb1 && !_tb2 && !_tb3 && !split && !sidebarLike
+        let _t1a = threadListPart1
         .toolbar {
             // With no chat open""",
-        "ThreadsView threadListPart2 start + _t1",
+        "ThreadsView threadListPart2 start + _t1a",
     )
     replace_once(
         threads,
@@ -464,20 +583,59 @@ def main() -> None:
     )
     replace_once(
         threads,
+        """            if narrowBar, !toolsBeside {""",
+        """            if _tb1 {""",
+        "ThreadsView _tb1",
+    )
+    replace_once(
+        threads,
+        """            } else if rail, !narrowBar {""",
+        """            }
+        }
+        let _t1b = _t1a
+        .toolbar {
+            if _tb2 {""",
+        "ThreadsView split _t1b",
+    )
+    replace_once(
+        threads,
+        """            } else if split, !narrowBar {""",
+        """            }
+        }
+        let _t1c = _t1b
+        .toolbar {
+            if _tb3 {""",
+        "ThreadsView split _t1c",
+    )
+    replace_once(
+        threads,
+        """            } else if !split, !sidebarLike {""",
+        """            }
+        }
+        let _t1d = _t1c
+        .toolbar {
+            if _tb4 {""",
+        "ThreadsView split _t1d",
+    )
+    replace_once(
+        threads,
         """                if herdrShown, #available(iOS 26.0, *) {
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 }
             }
             if sidebarLike, !headerInPage {""",
-        """                if herdrShown, #available(iOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
+        """            }
+        }
+        let _t1 = _t1d
+        .toolbar {
+            if _tb4, herdrShown, #available(iOS 26.0, *) {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
         }
         let _t2 = _t1
         .toolbar {
             if sidebarLike, !headerInPage {""",
-        "ThreadsView split toolbar into _t2",
+        "ThreadsView split _t1 spacer + _t2",
     )
     replace_once(
         threads,
