@@ -43,7 +43,15 @@ jobs:
           git clone --depth 1 --branch "$REF" https://github.com/yetone/alma.git alma-src
           git -C alma-src rev-parse --short HEAD
 
-      - name: Prepare unsigned self-signable project.yml & entitlements
+      - name: Cache SwiftPM SourcePackages
+        uses: actions/cache@v4
+        with:
+          path: alma-src/ios-native/build/dd/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('alma-src/ios-native/project.yml') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Prepare unsigned self-signable project.yml, entitlements & Xcode 26.3 Swift compat
         run: |
           python3 - << 'PY'
           from pathlib import Path
@@ -79,6 +87,25 @@ jobs:
               encoding="utf-8",
           )
           print("Cleared entitlements OK")
+
+          # 5. Disambiguate CGFloat vs Double inside .opacity(...) for Swift 6.2 (Xcode 26.3)
+          patches = [
+              (
+                  Path("alma-src/ios-native/Alma/Design/BandCollapse.swift"),
+                  ".opacity(1 - c / collapse.room)",
+                  ".opacity(Double(1 - c / collapse.room))",
+              ),
+              (
+                  Path("alma-src/ios-native/Alma/Threads/ThreadsView.swift"),
+                  ".opacity(1 - p * 0.12)",
+                  ".opacity(Double(1 - p * 0.12))",
+              ),
+          ]
+          for p, old, new in patches:
+              s = p.read_text(encoding="utf-8")
+              assert old in s, f"Pattern not found in {p}: {old}"
+              p.write_text(s.replace(old, new, 1), encoding="utf-8")
+              print(f"Patched {p} OK")
           PY
 
       - name: Generate Xcode project
@@ -88,6 +115,17 @@ jobs:
       - name: Build unsigned Release arm64 Alma.app
         working-directory: alma-src/ios-native
         run: |
+          SWIFTC=$(xcrun --find swiftc)
+          HELP=$("$SWIFTC" -frontend -help 2>&1 || true)
+          SOLVER_FLAGS=""
+          if echo "$HELP" | grep -q "solver-expression-time-threshold"; then
+            SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-expression-time-threshold=180"
+          fi
+          if echo "$HELP" | grep -q "solver-memory-threshold"; then
+            SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-memory-threshold=1073741824"
+          fi
+          echo "Using OTHER_SWIFT_FLAGS: \$(inherited)$SOLVER_FLAGS"
+
           xcodebuild \
             -project Alma.xcodeproj \
             -scheme Alma \
@@ -97,6 +135,7 @@ jobs:
             -derivedDataPath build/dd \
             -skipPackagePluginValidation \
             -skipMacroValidation \
+            OTHER_SWIFT_FLAGS="\$(inherited)$SOLVER_FLAGS" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
