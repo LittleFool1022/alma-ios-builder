@@ -116,7 +116,10 @@ jobs:
         working-directory: alma-src/ios-native
         run: |
           SWIFTC=$(xcrun --find swiftc)
-          HELP=$("$SWIFTC" -frontend -help 2>&1 || true)
+          HELP=$("$SWIFTC" -frontend -help-hidden 2>&1 || true)
+          echo "Available -solver- flags in swiftc -frontend -help-hidden:"
+          echo "$HELP" | grep -E -- "-solver-" || true
+
           SOLVER_FLAGS=""
           if echo "$HELP" | grep -q "solver-expression-time-threshold"; then
             SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-expression-time-threshold=180"
@@ -124,7 +127,14 @@ jobs:
           if echo "$HELP" | grep -q "solver-memory-threshold"; then
             SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-memory-threshold=1073741824"
           fi
-          echo "Using OTHER_SWIFT_FLAGS: \$(inherited)$SOLVER_FLAGS"
+          if echo "$HELP" | grep -q "solver-scope-threshold"; then
+            SOLVER_FLAGS="$SOLVER_FLAGS -Xfrontend -solver-scope-threshold=20000000"
+          fi
+          test -n "$SOLVER_FLAGS" || { echo "ERROR: SOLVER_FLAGS is empty"; exit 1; }
+
+          printf 'OTHER_SWIFT_FLAGS = $(inherited)%s\nSWIFT_COMPILATION_MODE = singlefile\n' "$SOLVER_FLAGS" > build-overrides.xcconfig
+          echo "Generated build-overrides.xcconfig:"
+          cat build-overrides.xcconfig
 
           xcodebuild \
             -project Alma.xcodeproj \
@@ -133,9 +143,9 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/dd \
+            -xcconfig build-overrides.xcconfig \
             -skipPackagePluginValidation \
             -skipMacroValidation \
-            OTHER_SWIFT_FLAGS="\$(inherited)$SOLVER_FLAGS" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
