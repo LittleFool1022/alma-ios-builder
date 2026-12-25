@@ -1,0 +1,129 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream yetone/alma git ref (branch/tag)"
+        required: false
+        default: "main"
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Select latest Xcode 26.x
+        run: |
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XC" ]; then
+            echo "Selecting $XC"
+            sudo xcode-select -s "$XC/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Clone upstream yetone/alma (shallow)
+        run: |
+          REF="${{ github.event.inputs.ref || 'main' }}"
+          git clone --depth 1 --branch "$REF" https://github.com/yetone/alma.git alma-src
+          git -C alma-src rev-parse --short HEAD
+
+      - name: Prepare unsigned self-signable project.yml & entitlements
+        run: |
+          python3 - << 'PY'
+          from pathlib import Path
+          import re
+
+          yml_path = Path("alma-src/ios-native/project.yml")
+          txt = yml_path.read_text(encoding="utf-8")
+
+          # 1. Remove App Store-only iOS 27 SDK preBuildScripts gate
+          pat_pre = r"    preBuildScripts:\n.*?(?=    info:)"
+          new_txt, n1 = re.subn(pat_pre, "", txt, flags=re.S)
+          assert n1 == 1, f"Expected 1 preBuildScripts block, matched {n1}"
+
+          # 2. Remove widget & share extension dependencies for single-AppID self-signing
+          new_txt, n2 = re.subn(r"      - target: AlmaWidgets\n", "", new_txt)
+          new_txt, n3 = re.subn(r"      - target: AlmaShare\n", "", new_txt)
+          assert n2 == 1 and n3 == 1, f"Extension dep removal mismatch: {n2}, {n3}"
+
+          # 3. Clear DEVELOPMENT_TEAM so unsigned build doesn't require Apple team
+          new_txt = new_txt.replace("DEVELOPMENT_TEAM: LY7MVTUDZG", 'DEVELOPMENT_TEAM: ""')
+
+          yml_path.write_text(new_txt, encoding="utf-8")
+          print("Patched ios-native/project.yml OK")
+
+          # 4. Empty entitlements for clean SideStore single-AppID self-signing
+          ent_path = Path("alma-src/ios-native/Alma/Alma.entitlements")
+          ent_path.write_text(
+              '<?xml version="1.0" encoding="UTF-8"?>\n'
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+              '<plist version="1.0">\n'
+              '<dict/>\n'
+              '</plist>\n',
+              encoding="utf-8",
+          )
+          print("Cleared entitlements OK")
+          PY
+
+      - name: Generate Xcode project
+        working-directory: alma-src/ios-native
+        run: xcodegen generate
+
+      - name: Build unsigned Release arm64 Alma.app
+        working-directory: alma-src/ios-native
+        run: |
+          xcodebuild \
+            -project Alma.xcodeproj \
+            -scheme Alma \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package ad-hoc signed IPA for SideStore
+        working-directory: alma-src/ios-native
+        run: |
+          APP="build/dd/Build/Products/Release-iphoneos/Alma.app"
+          test -f "$APP/Alma"
+          file "$APP/Alma"
+          rm -rf build/ipa Alma-unsigned.ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          rm -rf build/ipa/Payload/Alma.app/PlugIns build/ipa/Payload/Alma.app/Watch
+
+          if [ -d build/ipa/Payload/Alma.app/Frameworks ]; then
+            find build/ipa/Payload/Alma.app/Frameworks -maxdepth 2 \( -name "*.framework" -o -name "*.dylib" \) -print0 | while IFS= read -r -d '' fw; do
+              echo "Ad-hoc signing $fw"
+              codesign --force --sign - --timestamp=none "$fw"
+            done
+          fi
+          codesign --force --sign - --entitlements Alma/Alma.entitlements --timestamp=none build/ipa/Payload/Alma.app
+
+          APP_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" build/ipa/Payload/Alma.app/Info.plist)
+          MIN_IOS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" build/ipa/Payload/Alma.app/Info.plist)
+          echo "DisplayName=$APP_NAME MinimumOSVersion=$MIN_IOS"
+          test "$MIN_IOS" = "17.0"
+          file build/ipa/Payload/Alma.app/Alma | grep -q "arm64"
+          cd build/ipa && zip -qry ../../Alma-unsigned.ipa Payload
+          ls -lh ../../Alma-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Alma-unsigned-ipa
+          path: alma-src/ios-native/Alma-unsigned.ipa
+          retention-days: 14
