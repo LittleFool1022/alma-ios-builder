@@ -742,17 +742,29 @@ def main() -> None:
     private func frame(at date: Date) -> some View {
         if let now = handover.end(of: move) { end.seen = now }
         let time = clock.tick(date.timeIntervalSinceReferenceDate, found: end.seen != nil)
-        let look = end.seen.map { look(to: $0, time.p) } ?? move.from
-        handover.note(move.id, look)
+        let currentLook = end.seen.map { look(to: $0, time.p) } ?? move.from
+        handover.note(move.id, currentLook)
         let origin = layer.drawn?.origin ?? .zero
-        return BubbleHandoverFrame(text: move.text, look: look)
+        return BubbleHandoverFrame(text: move.text, look: currentLook)
             .opacity(time.alpha)
-            .offset(x: look.box.minX - origin.x, y: look.box.minY - origin.y)
+            .offset(x: currentLook.box.minX - origin.x, y: currentLook.box.minY - origin.y)
             .onChange(of: time.landed) { _, landed in
                 if landed { handover.land(move.id) }
             }
     }""",
         "BubbleHandover TimelineView body",
+    )
+    replace_once(
+        bubble_handover,
+        """                .opacity((1 - t * t) * (1 - bare * bare))""",
+        """                .opacity(Double((1 - t * t) * (1 - bare * bare)))""",
+        "BubbleHandover opacity 1",
+    )
+    replace_once(
+        bubble_handover,
+        """                .opacity((1 - (1 - t) * (1 - t)) * (1 - bare * bare))""",
+        """                .opacity(Double((1 - (1 - t) * (1 - t)) * (1 - bare * bare)))""",
+        "BubbleHandover opacity 2",
     )
     replace_once(
         bubble_handover,
@@ -762,6 +774,24 @@ def main() -> None:
         """                (Text(text).font(.message) as Text)
                     .foregroundStyle(Color(uiColor: .label))""",
         "BubbleHandover Text.font(.message)",
+    )
+    replace_once(
+        bubble_handover,
+        """                    .opacity(1 - (1 - bare) * (1 - bare))""",
+        """                    .opacity(Double(1 - (1 - bare) * (1 - bare)))""",
+        "BubbleHandover opacity 3",
+    )
+    replace_once(
+        bubble_handover,
+        """                Color.clear.floatingChrome(pill, interactive: false).opacity(t * look.filled)""",
+        """                Color.clear.floatingChrome(pill, interactive: false).opacity(Double(t * look.filled))""",
+        "BubbleHandover opacity 4",
+    )
+    replace_once(
+        bubble_handover,
+        """                pill.fill(Theme.Bubble.user).opacity((1 - t) * look.filled)""",
+        """                pill.fill(Theme.Bubble.user).opacity(Double((1 - t) * look.filled))""",
+        "BubbleHandover opacity 5",
     )
 
     print("All patches applied successfully.")
