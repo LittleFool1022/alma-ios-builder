@@ -235,10 +235,10 @@ def main() -> None:
                         newTabButton(snapshot, glyph: "square.and.pencil", system: true)
                             .task { await fleet?.loadAgents() }
                     }
-                } else {
+                } else if !raised {
                     if inTabs, let sideSettings {
                         ToolbarItem(placement: .topBarLeading) {
-                            Button { sideSettings() } label: { Image(systemName: "gearshape").desktopUpdateDot() }
+                            Button { sideSettings() } label: { SettingsBarLabel() }
                                 .accessibilityLabel("Settings")
                                 .accessibilityIdentifier("threadsSettings")
                         }
@@ -260,7 +260,7 @@ def main() -> None:
         let _tbShow = !embeddedInPhoneHost || showToolbar
         let _tbEdit = _tbShow && editMode.isEditing
         let _tbSide = _tbShow && !editMode.isEditing && asSide && !inTabs
-        let _tbDefault = _tbShow && !editMode.isEditing && !(asSide && !inTabs)
+        let _tbDefault = _tbShow && !editMode.isEditing && !(asSide && !inTabs) && !raised
         let _s3a = _s2
         .toolbar {
             if _tbEdit {
@@ -302,7 +302,7 @@ def main() -> None:
             if _tbDefault {
                 if inTabs, let sideSettings {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { sideSettings() } label: { Image(systemName: "gearshape").desktopUpdateDot() }
+                        Button { sideSettings() } label: { SettingsBarLabel() }
                             .accessibilityLabel("Settings")
                             .accessibilityIdentifier("threadsSettings")
                     }
@@ -330,10 +330,10 @@ def main() -> None:
     replace_once(
         agents_home,
         """        #endif
-        .sheet(isPresented: $creatingWorkspace) {""",
+        .apartSheet(isPresented: $creatingWorkspace, size: .half) {""",
         """        #endif
         let _s5 = _s4
-        .sheet(isPresented: $creatingWorkspace) {""",
+        .apartSheet(isPresented: $creatingWorkspace, size: .half) {""",
         "AgentsHomeView _s5",
     )
     replace_once(
@@ -387,9 +387,9 @@ def main() -> None:
     )
     replace_once(
         boards,
-        """        .sheet(isPresented: $adding) {""",
+        """        .apartSheet(isPresented: $adding, size: .half) {""",
         """        let _s3 = _s2
-        .sheet(isPresented: $adding) {""",
+        .apartSheet(isPresented: $adding, size: .half) {""",
         "BoardsView _s3",
     )
     replace_once(
@@ -510,11 +510,7 @@ def main() -> None:
     threads = alma / "Threads/ThreadsView.swift"
     narrow_menu = """                    Menu {
                         Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                        Menu {
-                            MacSwitcherItems { addingMac = true }
-                        } label: {
-                            Label(app.switcherTitle ?? String(localized: "Devices"), systemImage: "desktopcomputer")
-                        }
+                        devicesMenu
                         if app.hasScreen() {
                             Button {
                                 Haptics.selection()
@@ -530,7 +526,7 @@ def main() -> None:
                             Label("Hide Sidebar", systemImage: "sidebar.left")
                         }
                     } label: {
-                        Image(systemName: "gearshape").desktopUpdateDot()
+                        SettingsBarLabel()
                     }
                     .accessibilityLabel("Settings")"""
     narrow_menu_prop = "\n".join(line[12:] for line in narrow_menu.splitlines())
@@ -560,15 +556,17 @@ def main() -> None:
     replace_once(
         threads,
         """        .navigationBarTitleDisplayMode(.inline)
+        .cut()
         .toolbar {
             // With no chat open""",
         """        .navigationBarTitleDisplayMode(.inline)
+        .cut()
     }
 
     private var threadListPart2: some View {
-        let _tb1 = narrowBar && !toolsBeside
-        let _tb2 = !_tb1 && rail && !narrowBar
-        let _tb3 = !_tb1 && !_tb2 && split && !narrowBar
+        let _tb1 = narrowBar && !toolsBeside && !listRaised
+        let _tb2 = !_tb1 && rail && !narrowBar && !listRaised
+        let _tb3 = !_tb1 && !_tb2 && split && !narrowBar && !listRaised
         let _tb4 = !_tb1 && !_tb2 && !_tb3 && !split && !sidebarLike
         let _t1a = threadListPart1
         .toolbar {
@@ -583,13 +581,13 @@ def main() -> None:
     )
     replace_once(
         threads,
-        """            if narrowBar, !toolsBeside {""",
+        """            if narrowBar, !toolsBeside, !listRaised {""",
         """            if _tb1 {""",
         "ThreadsView _tb1",
     )
     replace_once(
         threads,
-        """            } else if rail, !narrowBar {""",
+        """            } else if rail, !narrowBar, !listRaised {""",
         """            }
         }
         let _t1b = _t1a
@@ -599,7 +597,7 @@ def main() -> None:
     )
     replace_once(
         threads,
-        """            } else if split, !narrowBar {""",
+        """            } else if split, !narrowBar, !listRaised {""",
         """            }
         }
         let _t1c = _t1b
@@ -639,9 +637,9 @@ def main() -> None:
     )
     replace_once(
         threads,
-        """        .toolbar(headerInPage ? .hidden : .automatic, for: .navigationBar)""",
+        """        .toolbar(headerInPage || listRaised ? .hidden : .automatic, for: .navigationBar)""",
         """        let _t3 = _t2
-        .toolbar(headerInPage ? .hidden : .automatic, for: .navigationBar)""",
+        .toolbar(headerInPage || listRaised ? .hidden : .automatic, for: .navigationBar)""",
         "ThreadsView _t3",
     )
     replace_once(
@@ -654,13 +652,15 @@ def main() -> None:
     replace_once(
         threads,
         """        .background(RailProbe(rail: $rail))
-        .topBand {""",
+        .cut()
+        .modifier(ListTop(apart: inSidebar) {""",
         """        .background(RailProbe(rail: $rail))
+        .cut()
     }
 
     private var threadListPart3: some View {
         threadListPart2
-        .topBand {""",
+        .modifier(ListTop(apart: inSidebar) {""",
         "ThreadsView threadListPart3 start",
     )
     replace_once(
@@ -683,9 +683,9 @@ def main() -> None:
     )
     replace_once(
         threads,
-        """        .sheet(item: $newRoom) { r in""",
+        """        .apartSheet(item: $newRoom) { r in""",
         """        return _s7
-        .sheet(item: $newRoom) { r in""",
+        .apartSheet(item: $newRoom) { r in""",
         "ThreadsView final return _s7",
     )
 
@@ -694,16 +694,24 @@ def main() -> None:
     replace_once(
         model_picker,
         """                    EffortPage(model: s.name, levels: Self.levels(s), selection: effort, onSelect: setEffort,
-                               fast: s.fast ? Binding(get: { fastOn }, set: setFast) : nil, done: { dismiss() })""",
+                               speed: s.fast ? Binding(get: { speed }, set: setSpeed) : nil, ultrafast: s.ultrafast, done: { dismiss() })""",
         """                    EffortPage(model: s.name, levels: Self.levels(s), selection: effort, onSelect: { setEffort($0) },
-                               fast: s.fast ? Binding(get: { fastOn }, set: { setFast($0) }) : nil, done: { dismiss() })""",
+                               speed: s.fast ? Binding(get: { speed }, set: { setSpeed($0) }) : nil, ultrafast: s.ultrafast, done: { dismiss() })""",
         "ModelPickerView EffortPage closures",
     )
     replace_once(
         model_picker,
-        "        Toggle(isOn: Binding(get: { fastOn }, set: setFast)) {",
-        "        Toggle(isOn: Binding(get: { fastOn }, set: { setFast($0) })) {",
-        "ModelPickerView fastRow closure",
+        "        SpeedRow(speed: Binding(get: { speed }, set: setSpeed), ultrafast: selected?.ultrafast == true)",
+        "        SpeedRow(speed: Binding(get: { speed }, set: { setSpeed($0) }), ultrafast: selected?.ultrafast == true)",
+        "ModelPickerView SpeedRow closure",
+    )
+
+    # 13. SideChatPage.swift: avoid bare @MainActor method ref triggering Swift 6.2 IRGen crash
+    replace_once(
+        alma / "Chat/SideChatPage.swift",
+        'Toggle("Can run commands", isOn: Binding(get: { model.side?.canRun ?? false }, set: flip))',
+        'Toggle("Can run commands", isOn: Binding(get: { model.side?.canRun ?? false }, set: { flip($0) }))',
+        "SideChatPage flip closure",
     )
 
     print("All patches applied successfully.")
