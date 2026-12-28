@@ -714,6 +714,56 @@ def main() -> None:
         "SideChatPage flip closure",
     )
 
+    # 14. BubbleHandover.swift: Swift 6.2 TimelineView inference & ambiguous Text.font(.message)
+    bubble_handover = alma / "Agents/BubbleHandover.swift"
+    replace_once(
+        bubble_handover,
+        """    var body: some View {
+        TimelineView(.animation) { context in
+            let _ = { if let now = handover.end(of: move) { end.seen = now } }()
+            let time = clock.tick(context.date.timeIntervalSinceReferenceDate, found: end.seen != nil)
+            let look = end.seen.map { look(to: $0, time.p) } ?? move.from
+            let _ = handover.note(move.id, look)
+            let origin = layer.drawn?.origin ?? .zero
+            BubbleHandoverFrame(text: move.text, look: look)
+                .opacity(time.alpha)
+                .offset(x: look.box.minX - origin.x, y: look.box.minY - origin.y)
+                .onChange(of: time.landed) { _, landed in
+                    if landed { handover.land(move.id) }
+                }
+        }
+    }""",
+        """    var body: some View {
+        TimelineView(.animation) { context in
+            frame(at: context.date)
+        }
+    }
+
+    private func frame(at date: Date) -> some View {
+        if let now = handover.end(of: move) { end.seen = now }
+        let time = clock.tick(date.timeIntervalSinceReferenceDate, found: end.seen != nil)
+        let look = end.seen.map { look(to: $0, time.p) } ?? move.from
+        handover.note(move.id, look)
+        let origin = layer.drawn?.origin ?? .zero
+        return BubbleHandoverFrame(text: move.text, look: look)
+            .opacity(time.alpha)
+            .offset(x: look.box.minX - origin.x, y: look.box.minY - origin.y)
+            .onChange(of: time.landed) { _, landed in
+                if landed { handover.land(move.id) }
+            }
+    }""",
+        "BubbleHandover TimelineView body",
+    )
+    replace_once(
+        bubble_handover,
+        """                Text(text)
+                    .font(.message)
+                    .foregroundStyle(Color(uiColor: .label))""",
+        """                (Text(text).font(.message) as Text)
+                    .foregroundStyle(Color(uiColor: .label))""",
+        "BubbleHandover Text.font(.message)",
+    )
+
     print("All patches applied successfully.")
 
 
